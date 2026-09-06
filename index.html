@@ -538,11 +538,12 @@ header h1 { font-size: 19px; font-weight: 500; }
           <div class="acc-body">
             <div class="dropdown-item" onclick="exportData('json')"><span class="di-icon">⬇️</span><span class="di-label">Export all (JSON)</span></div>
             <div class="dropdown-item" onclick="exportData('csv')"><span class="di-icon">📄</span><span class="di-label">Export recipes (CSV)</span></div>
+            <div class="dropdown-item" onclick="exportData('txt')"><span class="di-icon">📝</span><span class="di-label">Export recipes (Text backup)</span></div>
             <div class="dropdown-item" onclick="logout()"><span class="di-icon">🚪</span><span class="di-label">Sign out</span></div>
           </div>
         </div>
       </div>
-      <div class="dropdown-footer">rev-105</div>
+      <div class="dropdown-footer">rev-106</div>
     </div>
   </div>
 </header>
@@ -1915,6 +1916,87 @@ async function exportData(format) {
         published_meals: (allPublished||[]).map(p => ({ meal_date: p.meal_date, meal_name: p.meal_name, side: p.side, note: p.note }))
       };
       downloadFile(JSON.stringify(payload, null, 2), 'meal-planner-export.json', 'application/json');
+    } else if (format === 'txt') {
+      // Plain-text backup: everything needed to rebuild the recipes by hand
+      const RULE = '='.repeat(70);
+      const THIN = '-'.repeat(70);
+      const out = [];
+      out.push(RULE);
+      out.push('MEAL PLANNER \u2014 FULL RECIPE BACKUP');
+      out.push(RULE);
+      out.push('Exported:  ' + new Date().toLocaleString());
+      out.push('Recipes:   ' + (allMeals||[]).length);
+      out.push('');
+      out.push('');
+
+      (allMeals||[]).forEach((m, idx) => {
+        out.push(RULE);
+        out.push((idx + 1) + '. ' + m.name);
+        out.push(RULE);
+        const tags = (m.season||[]).join(', ');
+        if (tags) out.push('Tags: ' + tags);
+        if (m.count != null) out.push('Times published: ' + m.count);
+        out.push('');
+
+        const ings = ingByMeal[m.id] || [];
+        out.push('INGREDIENTS');
+        out.push(THIN);
+        if (!ings.length) {
+          out.push('  (none recorded)');
+        } else {
+          for (const ing of ings) {
+            const amount = [ing.quantity != null ? ing.quantity : '', ing.unit || ''].filter(Boolean).join(' ');
+            out.push('  - ' + (amount ? amount + ' ' : '') + ing.name);
+          }
+        }
+        out.push('');
+
+        out.push('INSTRUCTIONS');
+        out.push(THIN);
+        const notes = (m.notes || '').trim();
+        if (!notes) {
+          out.push('  (none recorded)');
+        } else {
+          for (const line of notes.split(/\r?\n/)) out.push('  ' + line);
+        }
+        out.push('');
+        out.push('');
+      });
+
+      // Appendix — the supporting lists, so the data can be rebuilt elsewhere
+      out.push(RULE);
+      out.push('APPENDIX');
+      out.push(RULE);
+      out.push('');
+
+      const tagNames = (allTagRows && allTagRows[0] && allTagRows[0].names) || [];
+      out.push('TAGS (' + tagNames.length + ')');
+      out.push(THIN);
+      out.push(tagNames.length ? tagNames.map(t => '  - ' + t).join('\n') : '  (none)');
+      out.push('');
+
+      const unitNames = (allUnitRows && allUnitRows[0] && allUnitRows[0].names) || [];
+      out.push('UNITS OF MEASURE (' + unitNames.length + ')');
+      out.push(THIN);
+      out.push(unitNames.length ? unitNames.map(u => '  - ' + u).join('\n') : '  (none)');
+      out.push('');
+
+      out.push('STAPLES (' + (allStaples||[]).length + ')');
+      out.push(THIN);
+      if (!(allStaples||[]).length) {
+        out.push('  (none)');
+      } else {
+        for (const st of allStaples) {
+          const thr = [st.threshold_quantity != null ? st.threshold_quantity : '', st.threshold_unit || ''].filter(Boolean).join(' ');
+          out.push('  - ' + st.name + (thr ? '  (threshold: ' + thr + ')' : ''));
+        }
+      }
+      out.push('');
+      out.push(RULE);
+      out.push('End of backup.');
+
+      const stamp = new Date().toISOString().slice(0,10);
+      downloadFile(out.join('\n'), 'meal-planner-recipes-' + stamp + '.txt', 'text/plain');
     } else {
       // CSV: one row per ingredient, with meal-level fields repeated
       const rows = [['meal_name','tags','meal_notes','ingredient_qty','ingredient_unit','ingredient_name']];
