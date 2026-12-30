@@ -1,0 +1,5 @@
+{
+  "name": "meal-planner-recipes",
+  "version": "1.0.0",
+  "description": "Turn a recipe link, pasted text, photo or PDF into a JSON file to drag into the Meal Planner app."
+}

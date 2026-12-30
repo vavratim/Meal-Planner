@@ -318,6 +318,22 @@ header h1 { font-size: 19px; font-weight: 500; }
 .print-header { display: none; text-align: center; margin-bottom: 24px; }
 .print-header h2 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
 .print-header p { font-size: 13px; color: #666; }
+/* Import modal */
+.import-pick { display: block; padding: 18px; margin-bottom: 12px; border: 2px dashed #d0cfc8; border-radius: 10px; text-align: center; font-size: 13px; color: #555; cursor: pointer; flex-shrink: 0; }
+.import-pick:hover, .import-pick:focus-within { border-color: #378ADD; }
+.import-pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.import-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #f0efe8; font-size: 13px; }
+.import-row details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.import-row summary { cursor: pointer; }
+.import-row ul { margin: 8px 0 8px 18px; }
+.import-row.duplicate { color: #999; }
+.import-meta { color: #888; font-size: 12px; margin-left: 4px; }
+.import-notes { white-space: pre-wrap; color: #555; }
+.import-error { font-size: 12px; color: #c04040; padding: 4px 0; overflow-wrap: anywhere; }
+.import-drop-overlay { display: none; position: fixed; inset: 0; z-index: 200; background: rgba(26,90,154,.88); color: #fff; font-size: 20px; font-weight: 500; align-items: center; justify-content: center; text-align: center; padding: 20px; }
+.import-drop-overlay.show { display: flex; }
+@media print { .import-drop-overlay { display: none !important; } }
+
 /* Ingredient list modal */
 .ing-modal-section { margin-bottom: 16px; }
 .ing-modal-section h4 { font-size: 13px; font-weight: 600; color: #555; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #f0efe8; }
@@ -479,6 +495,23 @@ header h1 { font-size: 19px; font-weight: 500; }
 </div>
 <button class="tag-drawer-toggle" id="tag-drawer-toggle" onclick="toggleTagDrawer()" title="Filter by tag">&#9658;</button>
 
+<!-- Import recipes modal -->
+<div class="modal-overlay" id="import-modal" onclick="if(event.target===this)closeImportModal()">
+  <div class="modal" style="width:500px;">
+    <h3>📥 Import recipes</h3>
+    <p class="modal-note">Drop a recipe JSON file anywhere on the page, or choose one below. Nothing is saved until you press Import.</p>
+    <label class="import-pick">Drop JSON here or tap to choose a file
+      <input type="file" id="import-file" accept=".json,application/json" multiple onchange="handleImportFiles([...this.files]);this.value=''" />
+    </label>
+    <div class="modal-scroll" id="import-preview"></div>
+    <div class="modal-footer" style="gap:8px;">
+      <button class="btn" onclick="closeImportModal()">Close</button>
+      <button class="btn btn-primary" id="import-btn" onclick="runImport()" disabled>Import</button>
+    </div>
+  </div>
+</div>
+<div class="import-drop-overlay" id="import-drop-overlay">📥 Drop recipe JSON to import</div>
+
 <!-- Add meal modal -->
 <div class="modal-overlay" id="add-meal-modal" onclick="if(event.target===this)closeAddMealModal()">
   <div class="modal">
@@ -510,6 +543,7 @@ header h1 { font-size: 19px; font-weight: 500; }
           <button class="acc-header" onclick="toggleAcc(this)"><span>🍽 Meals</span><span class="acc-arrow">▾</span></button>
           <div class="acc-body">
             <div class="dropdown-item" onclick="openAddMealModal()"><span class="di-icon">➕</span><span class="di-label">Add a meal</span></div>
+            <div class="dropdown-item" onclick="openImportModal()"><span class="di-icon">📥</span><span class="di-label">Import recipes (JSON)</span></div>
             <div class="dropdown-item" onclick="openHistoryModal()"><span class="di-icon">📋</span><span class="di-label">Past meal plans</span></div>
           </div>
         </div>
@@ -543,7 +577,7 @@ header h1 { font-size: 19px; font-weight: 500; }
           </div>
         </div>
       </div>
-      <div class="dropdown-footer">rev-106</div>
+      <div class="dropdown-footer">rev-107</div>
     </div>
   </div>
 </header>
@@ -2576,6 +2610,193 @@ async function deleteMeal(id) {
     renderPlan(); renderList();
   } catch(e) { setStatus('Error: '+e.message, true); }
 }
+
+// ── Import recipes (JSON) ─────────────────────────────────────────────────────
+// Accepts the "Export all (JSON)" format: { meals: [{ name, tags, notes, ingredients: [{ name, quantity, unit }] }] }
+// A bare array of recipes, or a single recipe object, also works.
+let importRecipes = []; // parsed recipes waiting for confirmation
+let importErrors = [];
+let importBusy = false;
+
+const UNIT_ALIASES = {
+  teaspoon:'tsp', teaspoons:'tsp', tsps:'tsp', tablespoon:'tbsp', tablespoons:'tbsp', tbsps:'tbsp', tbs:'tbsp',
+  cups:'cup', c:'cup', 'fluid ounce':'fl oz', 'fluid ounces':'fl oz', ounce:'oz', ounces:'oz',
+  pound:'lb', pounds:'lb', lbs:'lb', gram:'g', grams:'g', kilogram:'kg', kilograms:'kg',
+  milliliter:'ml', milliliters:'ml', liter:'l', liters:'l', pinches:'pinch', dashes:'dash', cans:'can',
+  package:'pkg', packages:'pkg', pkgs:'pkg', bunches:'bunch', slices:'slice', cloves:'clove', pieces:'piece'
+};
+
+// Compare names ignoring case, extra spaces, and curly vs straight apostrophes
+function importKey(s) { return String(s).trim().toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' '); }
+
+function parseImportQty(q) {
+  if (q == null || q === '') return null;
+  if (typeof q === 'number') return isFinite(q) ? q : NaN;
+  const fracs = { '¼':'1/4','½':'1/2','¾':'3/4','⅓':'1/3','⅔':'2/3','⅛':'1/8','⅜':'3/8','⅝':'5/8','⅞':'7/8' };
+  const s = String(q).replace(/[¼½¾⅓⅔⅛⅜⅝⅞]/g, c => ' ' + fracs[c]).trim();
+  if (!s) return null;
+  const m = s.match(/^(?:(\d+)\s+)?(\d+)\/([1-9]\d*)$/);
+  if (m) return +((m[1] ? +m[1] : 0) + m[2] / m[3]).toFixed(3);
+  return /^(\d+\.?\d*|\.\d+)$/.test(s) ? parseFloat(s) : NaN;
+}
+
+function normalizeImportUnit(u) {
+  const key = importKey(u || '').replace(/\.$/, '');
+  if (!key) return null;
+  const known = k => allUnits.find(x => importKey(x) === k);
+  return known(key) || (UNIT_ALIASES[key] && (known(UNIT_ALIASES[key]) || UNIT_ALIASES[key])) || String(u).trim();
+}
+
+function normalizeImportRecipe(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.name !== 'string' || !raw.name.trim()) throw new Error('a recipe has no name');
+  const name = raw.name.trim();
+  if (raw.ingredients != null && !Array.isArray(raw.ingredients)) throw new Error(`"${name}": ingredients must be a list`);
+  const ingredients = (raw.ingredients || []).map(i => {
+    const ing = typeof i === 'string' ? { name: i } : i;
+    if (!ing || typeof ing.name !== 'string' || !ing.name.trim()) throw new Error(`"${name}": an ingredient has no name`);
+    const qty = parseImportQty(ing.quantity);
+    // The quantity column is numeric, so keep wording like "to taste" in the name instead
+    const extra = Number.isNaN(qty) ? ` (${String(ing.quantity).trim()})` : '';
+    return { name: ing.name.trim() + extra, quantity: extra ? null : qty, unit: normalizeImportUnit(ing.unit) };
+  });
+  const tags = [];
+  for (const t of (Array.isArray(raw.tags) ? raw.tags : [])) {
+    if (typeof t !== 'string' || !t.trim()) continue;
+    const tag = allTags.find(x => importKey(x) === importKey(t)) || t.trim();
+    if (!tags.includes(tag)) tags.push(tag);
+  }
+  return { name, tags, notes: typeof raw.notes === 'string' ? raw.notes.trim() : '', ingredients };
+}
+
+function openImportModal() {
+  document.getElementById('dropdown').classList.add('hidden');
+  if (!importBusy) { importRecipes = []; importErrors = []; }
+  renderImportModal();
+  document.getElementById('import-modal').classList.add('show');
+}
+function closeImportModal() {
+  if (!importBusy) document.getElementById('import-modal').classList.remove('show');
+}
+
+async function handleImportFiles(files) {
+  if (importBusy || !files.length) return;
+  openImportModal();
+  const found = [], errors = [];
+  for (const file of files) {
+    try {
+      let data;
+      try { data = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
+      catch(e) { throw new Error('not a valid JSON file'); }
+      const list = Array.isArray(data) ? data : (data && Array.isArray(data.meals)) ? data.meals : [data];
+      if (!list.length) throw new Error('no recipes in this file');
+      for (const raw of list) {
+        try { found.push(normalizeImportRecipe(raw)); }
+        catch(e) { errors.push(file.name + ': ' + e.message); }
+      }
+    } catch(e) { errors.push(file.name + ': ' + e.message); }
+  }
+  // Meals are matched by name throughout the app, so never create a second one
+  const seen = new Set(meals.map(m => importKey(m.name)));
+  for (const r of found) {
+    r.duplicate = seen.has(importKey(r.name));
+    r.selected = !r.duplicate;
+    seen.add(importKey(r.name));
+  }
+  importRecipes = found;
+  importErrors = errors;
+  renderImportModal();
+}
+
+function toggleImportRecipe(i, checked) { importRecipes[i].selected = checked; updateImportButton(); }
+
+function updateImportButton() {
+  const n = importRecipes.filter(r => r.selected).length;
+  const btn = document.getElementById('import-btn');
+  btn.disabled = importBusy || !n;
+  btn.textContent = importBusy ? 'Importing…' : n ? `Import ${n} ${n === 1 ? 'recipe' : 'recipes'}` : 'Import';
+}
+
+function renderImportModal() {
+  const errs = importErrors.map(e => `<div class="import-error">⚠️ ${escH(e)}</div>`).join('');
+  const rows = importRecipes.map((r, i) => {
+    const ings = r.ingredients.map(g => `<li>${escH([g.quantity != null ? fmtNum(g.quantity) : '', g.unit || '', g.name].filter(Boolean).join(' '))}</li>`).join('');
+    const n = r.ingredients.length;
+    return `<div class="import-row ${r.duplicate ? 'duplicate' : ''}">
+      <input type="checkbox" aria-label="Import ${escAttr(r.name)}" ${r.selected ? 'checked' : ''} ${r.duplicate ? 'disabled' : ''} onchange="toggleImportRecipe(${i},this.checked)" />
+      <details>
+        <summary><strong>${escH(r.name)}</strong>
+          <span class="import-meta">${r.duplicate ? 'already exists, skipping' : `${n} ${n === 1 ? 'ingredient' : 'ingredients'}${r.notes ? '' : ', no instructions'}`}</span></summary>
+        ${r.tags.length ? `<div class="meal-tags">${r.tags.map(t => `<span class="badge">${escH(tagLabel(t))}</span>`).join('')}</div>` : ''}
+        ${ings ? `<ul>${ings}</ul>` : ''}
+        <div class="import-notes">${escH(r.notes)}</div>
+      </details>
+    </div>`;
+  }).join('');
+  document.getElementById('import-preview').innerHTML = errs + rows;
+  updateImportButton();
+}
+
+async function runImport() {
+  const todo = importRecipes.filter(r => r.selected);
+  if (importBusy || !todo.length) return;
+  importBusy = true; importErrors = []; updateImportButton();
+  const added = [];
+  for (const r of todo) {
+    let meal = null;
+    try {
+      meal = (await api('POST', 'meals', { name: r.name, season: r.tags, notes: r.notes, count: 1 }))[0];
+      meal._ingredients = r.ingredients.length
+        ? await api('POST', 'ingredients', r.ingredients.map((g, i) => ({ meal_id: meal.id, ...g, sort_order: i })))
+        : [];
+      meals.push(meal);
+      added.push(r);
+    } catch(e) {
+      let msg = `"${r.name}" was not imported: ${e.message}`;
+      // Don't leave a half-imported recipe behind
+      if (meal) {
+        try { await api('DELETE', `meals?id=eq.${meal.id}`); }
+        catch(e2) { msg = `"${r.name}" was added without its ingredients. Delete it and import again. (${e.message})`; }
+      }
+      importErrors.push(msg);
+    }
+  }
+  const newTags = [...new Set(added.flatMap(r => r.tags))].filter(t => !allTags.includes(t));
+  if (newTags.length) { allTags.push(...newTags); await saveTags(); }
+  const newUnits = [...new Set(added.flatMap(r => r.ingredients.map(g => g.unit)))].filter(u => u && !allUnits.includes(u));
+  if (newUnits.length) { allUnits.push(...newUnits); await saveUnits(); }
+
+  importBusy = false;
+  importRecipes = importRecipes.filter(r => r.selected && !added.includes(r));
+  computePlanFrequency();
+  if (newTags.length) { buildFilterBar(); buildAddPills(); }
+  renderList();
+  renderImportModal();
+  if (!importErrors.length) closeImportModal();
+  if (added.length) setStatus(added.length === 1 ? `"${added[0].name}" imported!` : `${added.length} recipes imported!`);
+}
+
+// Drop a file anywhere on the page. Capture phase, so the plan's own drag-and-drop never sees files.
+(function setupImportDrop() {
+  const zone = document.getElementById('import-drop-overlay');
+  const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const ready = () => !importBusy && document.getElementById('login-overlay').style.display === 'none'
+    && !document.getElementById('loader').classList.contains('show');
+  window.addEventListener('dragover', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    e.dataTransfer.dropEffect = ready() ? 'copy' : 'none';
+    zone.classList.toggle('show', ready());
+  }, true);
+  window.addEventListener('dragleave', e => {
+    if (hasFiles(e) && !e.relatedTarget) zone.classList.remove('show');
+  }, true);
+  window.addEventListener('drop', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    zone.classList.remove('show');
+    if (ready()) handleImportFiles([...e.dataTransfer.files]);
+  }, true);
+})();
 
 // ── Options menu ──────────────────────────────────────────────────────────────
 function toggleMenu() {
