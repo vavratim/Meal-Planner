@@ -577,7 +577,7 @@ header h1 { font-size: 19px; font-weight: 500; }
           </div>
         </div>
       </div>
-      <div class="dropdown-footer">rev-108</div>
+      <div class="dropdown-footer">rev-109</div>
     </div>
   </div>
 </header>
@@ -2540,7 +2540,7 @@ function closeAddMealModal() {
 function buildModalTagPills() {
   document.getElementById('modal-tag-pills').innerHTML = allTags.map(t => {
     const sel = selectedAddTags.includes(t);
-    return `<span class="tag-pill ${sel?'selected':''}" onclick="toggleAddTag(${JSON.stringify(t)});buildModalTagPills()">${tagLabel(t)}</span>`;
+    return `<span class="tag-pill ${sel?'selected':''}" onclick="toggleAddTag(${escAttr(JSON.stringify(t))});buildModalTagPills()">${tagLabel(t)}</span>`;
   }).join('');
 }
 
