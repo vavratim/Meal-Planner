@@ -577,7 +577,7 @@ header h1 { font-size: 19px; font-weight: 500; }
           </div>
         </div>
       </div>
-      <div class="dropdown-footer">rev-107</div>
+      <div class="dropdown-footer">rev-108</div>
     </div>
   </div>
 </header>
@@ -2552,7 +2552,7 @@ async function submitAddMealModal() {
     if (meals.find(m => m.name.toLowerCase()===name.toLowerCase())) {
       setStatus(`"${name}" already exists.`); btn.disabled=false; btn.textContent='Add meal'; return;
     }
-    const result = await api('POST', 'meals', { name, season:[...selectedAddTags], count:1, _ingredients:[] });
+    const result = await api('POST', 'meals', { name, season:[...selectedAddTags], count:1 });
     const newMeal = result[0];
     newMeal._ingredients = [];
     meals.push(newMeal);
